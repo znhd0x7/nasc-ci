@@ -1,0 +1,179 @@
+name: "NASC-CI performance check"
+description: "Noise-Adaptive Sequential Confirmation: re-measure JMH benchmarks a base detector flags, and alert only on confirmed slowdowns."
+author: "Zaheer Saleh Nahdi, Gregorious Abraham Karnadi"
+branding:
+  icon: "activity"
+  color: "blue"
+
+inputs:
+  mode:
+    description: "history (default; checks against the last W stored versions) or compare (measures base and head in this job; for pull requests)"
+    default: "history"
+  jmh-command:
+    description: "Command that starts JMH inside a built source tree, e.g. 'java -jar build/libs/*-jmh.jar'. NASC-CI appends the benchmark regex and run options."
+    required: true
+  jmh-args:
+    description: "Extra JMH options for every run (warm-up, time per iteration, mode, ...)"
+    default: "-wi 10 -w 1s -r 1s -foe true"
+  build-command:
+    description: "Command that builds a source tree (run inside it), e.g. './gradlew jmhJar'. Empty = the trees are already built."
+    default: ""
+  benchmarks:
+    description: "JMH benchmark selector (regular expression)"
+    default: ".*"
+  forks:
+    description: "Forks (runs) per recorded version; the thesis uses 3"
+    default: "3"
+  iterations:
+    description: "Measurement iterations per fork; 20 = 4 blocks of 5 iterations, as in the thesis"
+    default: "20"
+  source-dir:
+    description: "Checked-out source tree of the commit under test"
+    default: "."
+  head-sha:
+    description: "Commit under test"
+    default: ${{ github.sha }}
+  head-label:
+    description: "Short name of the commit under test (default: first 7 characters of head-sha)"
+    default: ""
+  base-sha:
+    description: "compare mode: base commit (default: the pull request's base). It gets its own git worktree in the repository of source-dir unless base-dir is given."
+    default: ${{ github.event.pull_request.base.sha }}
+  base-dir:
+    description: "compare mode: an already checked-out (and, if build-command is empty, built) base tree"
+    default: ""
+  base-label:
+    description: "compare mode: short name of the base"
+    default: ""
+  detector:
+    description: "Base detector: bootstrap (99 % hierarchical bootstrap), threshold (p = 2 %) or ttest (tau = 2)"
+    default: "bootstrap"
+  alpha:
+    description: "SPRT alpha (false confirmation rate)"
+    default: "0.05"
+  beta:
+    description: "SPRT beta (missed regression rate)"
+    default: "0.05"
+  delta-min:
+    description: "Smallest relative slowdown worth an alert"
+    default: "0.02"
+  k-max:
+    description: "Maximum confirmation batches (truncation)"
+    default: "5"
+  n-max:
+    description: "Maximum blocks per confirmation run"
+    default: "4"
+  cap:
+    description: "Cap c on one batch's standardised difference"
+    default: "3"
+  window:
+    description: "history mode: W, stored versions the detector compares with (compare mode always uses 1)"
+    default: "5"
+  noise-profile:
+    description: "Optional CSV with c_w_pct and c_t_pct per benchmark (bench_id). Without it: history mode estimates the noise from the stored versions; compare mode uses 1 % defaults."
+    default: ""
+  history-store:
+    description: "history mode: cache (Actions cache; entries are evicted after 7 days without access) or file (you persist history-file yourself)"
+    default: "cache"
+  history-file:
+    description: "history-store file: path of the history JSON"
+    default: "nasc_history.json"
+  history-key:
+    description: "history-store cache: cache key prefix (one history per branch)"
+    default: "nasc-history"
+  save-history:
+    description: "history mode: store this commit in the history (set false on pull requests)"
+    default: "true"
+  fail-on-confirmed:
+    description: "Fail the check when a slowdown is confirmed"
+    default: "true"
+  python-version:
+    description: "Python used to run NASC-CI"
+    default: "3.12"
+  seed:
+    description: "Seed of the bootstrap detector"
+    default: "1"
+
+outputs:
+  verdict:
+    description: "regression, pass or warm-up"
+    value: ${{ steps.nasc.outputs.verdict }}
+  flagged:
+    description: "Benchmarks the base detector flagged"
+    value: ${{ steps.nasc.outputs.flagged }}
+  confirmed:
+    description: "Flags NASC confirmed"
+    value: ${{ steps.nasc.outputs.confirmed }}
+  dismissed:
+    description: "Flags NASC dismissed as noise"
+    value: ${{ steps.nasc.outputs.dismissed }}
+  report:
+    description: "Path of the JSON report (every decision, every batch)"
+    value: ${{ steps.nasc.outputs.report }}
+
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install NASC-CI's dependency (numpy)
+      shell: bash
+      run: python -m pip install --quiet numpy
+
+    - name: Restore the NASC history (Actions cache)
+      if: inputs.mode == 'history' && inputs.history-store == 'cache'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/nasc-history
+        key: ${{ inputs.history-key }}-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          ${{ inputs.history-key }}-${{ github.ref_name }}-
+
+    - name: NASC-CI check
+      id: nasc
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}
+        NASC_MODE: ${{ inputs.mode }}
+        NASC_JMH_COMMAND: ${{ inputs.jmh-command }}
+        NASC_JMH_ARGS: ${{ inputs.jmh-args }}
+        NASC_BUILD_COMMAND: ${{ inputs.build-command }}
+        NASC_BENCHMARKS: ${{ inputs.benchmarks }}
+        NASC_FORKS: ${{ inputs.forks }}
+        NASC_ITERATIONS: ${{ inputs.iterations }}
+        NASC_SOURCE_DIR: ${{ inputs.source-dir }}
+        NASC_HEAD_SHA: ${{ inputs.head-sha }}
+        NASC_HEAD_LABEL: ${{ inputs.head-label }}
+        NASC_BASE_SHA: ${{ inputs.base-sha }}
+        NASC_BASE_DIR: ${{ inputs.base-dir }}
+        NASC_BASE_LABEL: ${{ inputs.base-label }}
+        NASC_NOISE_PROFILE: ${{ inputs.noise-profile }}
+        NASC_HISTORY: ${{ inputs.history-store == 'cache' && format('{0}/nasc-history/nasc_history.json', runner.temp) || inputs.history-file }}
+        NASC_SAVE_HISTORY: ${{ inputs.save-history }}
+        NASC_FAIL: ${{ inputs.fail-on-confirmed }}
+        NASC_SEED: ${{ inputs.seed }}
+        NASC_SET: >-
+          detector=${{ inputs.detector }} alpha=${{ inputs.alpha }} beta=${{ inputs.beta }}
+          delta_min=${{ inputs.delta-min }} k_max=${{ inputs.k-max }} n_max=${{ inputs.n-max }}
+          cap=${{ inputs.cap }} window=${{ inputs.window }}
+      run: |
+        mkdir -p "$(dirname "$NASC_HISTORY")"
+        sets=()
+        for kv in $NASC_SET; do sets+=(--set "$kv"); done
+        python -m nasc_ci.action run --mode "$NASC_MODE" --work "$RUNNER_TEMP/nasc-ci" \
+          --source-dir "$NASC_SOURCE_DIR" --base-dir "$NASC_BASE_DIR" \
+          --head-sha "$NASC_HEAD_SHA" --head-label "$NASC_HEAD_LABEL" \
+          --base-sha "$NASC_BASE_SHA" --base-label "$NASC_BASE_LABEL" \
+          --build-command "$NASC_BUILD_COMMAND" --jmh-command "$NASC_JMH_COMMAND" --jmh-args "$NASC_JMH_ARGS" \
+          --benchmarks "$NASC_BENCHMARKS" --forks "$NASC_FORKS" --iterations "$NASC_ITERATIONS" \
+          --noise-profile "$NASC_NOISE_PROFILE" --history "$NASC_HISTORY" --save-history "$NASC_SAVE_HISTORY" \
+          --seed "$NASC_SEED" --fail-on-confirmed "$NASC_FAIL" "${sets[@]}"
+
+    - name: Save the NASC history (Actions cache)
+      if: always() && inputs.mode == 'history' && inputs.history-store == 'cache' && inputs.save-history == 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/nasc-history
+        key: ${{ inputs.history-key }}-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}

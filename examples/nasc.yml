@@ -1,0 +1,39 @@
+# Example: NASC-CI in a Gradle project with the JMH plugin (copy to .github/workflows/nasc.yml).
+# Pushes to main: history mode (each commit is stored; checks start after W = 5 commits).
+# Pull requests:  compare mode (base and head measured in the same job, bootstrap detector).
+name: performance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:                      # one measurement at a time per branch: the history must not race
+  group: nasc-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nasc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0          # NASC-CI builds the parent / base commit in its own git worktree
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: NASC-CI performance check
+        uses: znhd0x7/nasc-ci@v1
+        with:
+          mode: ${{ github.event_name == 'pull_request' && 'compare' || 'history' }}
+          build-command: ./gradlew --no-daemon jmhJar
+          jmh-command: java -jar build/libs/*-jmh.jar
+          benchmarks: "com\\.example\\.bench\\..*"
+          detector: bootstrap
+          save-history: ${{ github.event_name == 'push' }}

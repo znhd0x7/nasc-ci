@@ -134,6 +134,10 @@ python -m pytest -q tests        # SPRT unit tests + end-to-end runs with a fake
 [znhd0x7/nasc-ci-case-study](https://github.com/znhd0x7/nasc-ci-case-study/tree/nasc-case-study) runs the same
 core on 15 commits of jenetics with injected slowdowns (full study: GitHub Actions run 45878011543).
 
+## Demo
+
+The workflow [nasc-demo](https://github.com/znhd0x7/nasc-ci-case-study/actions/workflows/nasc-demo.yml) in the case-study repository runs this action (v1) on jenetics with an injected heapSort slowdown. On AMD EPYC 7763 and Intel Xeon Platinum 8573C runners, all 3 slowed-down benchmarks were confirmed in 2 batches, and none of the 5 unchanged benchmarks raised an alert.
+
 ## Citation
 
 If you use NASC-CI, please cite:

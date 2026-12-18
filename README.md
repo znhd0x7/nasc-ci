@@ -190,12 +190,13 @@ PYTHONPATH=/tmp/nasc-ci python3 -m nasc_ci.action run \
   --mode compare --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" \
   --build-command "./gradlew --no-daemon jmhJar" \
   --jmh-command "java -jar build/libs/*-jmh.jar" \
+  --jmh-args "-wi 10 -w 1s -r 1s -foe true" \
   --set detector=bootstrap \
   --work .nasc-work --summary nasc-summary.md
 ```
 
 Put these lines in a GitLab CI `script:` or a Jenkins `sh` step (in GitLab, `HEAD_SHA=$CI_COMMIT_SHA`
-and `BASE_SHA=$CI_MERGE_REQUEST_DIFF_BASE_SHA`). The command exits with a non-zero code when a slowdown is
+and `BASE_SHA=$CI_MERGE_REQUEST_DIFF_BASE_SHA`). `--jmh-args` repeats the action's default JMH options (without it JMH uses its own, much longer defaults). The command exits with a non-zero code when a slowdown is
 confirmed (`--fail-on-confirmed true`, the default), which fails the CI job; the table is written to
 `nasc-summary.md` and the full JSON report to the `--work` folder. For history mode use `--mode history`
 with `--history nasc_history.json`, and keep that file between runs with your CI's cache or artifacts.

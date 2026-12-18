@@ -136,7 +136,69 @@ core on 15 commits of jenetics with injected slowdowns (full study: GitHub Actio
 
 ## Demo
 
-The workflow [nasc-demo](https://github.com/znhd0x7/nasc-ci-case-study/actions/workflows/nasc-demo.yml) in the case-study repository runs this action (v1) on jenetics with an injected heapSort slowdown. On AMD EPYC 7763 and Intel Xeon Platinum 8573C runners, all 3 slowed-down benchmarks were confirmed in 2 batches, and none of the 5 unchanged benchmarks raised an alert.
+A ready-made demo runs this action on the case study: jenetics with an injected slowdown in `heapSort`.
+
+**How to run it**
+
+1. Open [nasc-ci-case-study → Actions → nasc-demo](https://github.com/znhd0x7/nasc-ci-case-study/actions/workflows/nasc-demo.yml)
+   (fork the repository first if you are not its owner, and enable Actions in the fork).
+2. Click **Run workflow**, choose the branch `nasc-case-study` and click **Run workflow**.
+3. After about 30 minutes open the run and scroll down to the **NASC-CI performance check** summary.
+
+**What it does.** Base = jenetics commit `ec7d2d4` (clean); head = the same commit plus
+`injections/heapsort.patch`. Eight benchmarks: the three slowed-down `heapSort` benchmarks and five
+unchanged controls. Compare mode, bootstrap detector, the case study's noise profile, Java 8.
+`fail-on-confirmed: false`, so the job stays green and the verdict is read from the summary.
+
+**Results so far**
+
+| Runner CPU | heapSort slowdown seen | NASC on heapSort (3) | False alerts on controls (5) |
+|---|---|---|---|
+| AMD EPYC 7763 ([run](https://github.com/znhd0x7/nasc-ci-case-study/actions/runs/49553659261)) | +10.3 % to +12.5 % | 3 confirmed, 2 batches each | 0 |
+| Intel Xeon Platinum 8573C | +3.7 % to +3.9 % | 3 confirmed, 2 batches each | 0 |
+
+(The first run still used `fail-on-confirmed: true`, so that job failed on purpose.)
+
+Why the final LLR is +3.93 every time: the cap on y limits one batch to at most ⅔ A, so one batch can
+never decide on its own. Two clearly slower batches give 2 · ⅔ A = 4/3 · 2.94 ≈ 3.93, just above A = +2.94.
+
+## Running it elsewhere
+
+The action is a thin wrapper: the decision logic is the Python package `nasc_ci` (only numpy needed),
+so it also runs outside GitHub-hosted runners.
+
+**Your own server (self-hosted runner).** Register a Linux machine under *Settings → Actions → Runners
+→ New self-hosted runner* and use the same workflow with
+
+```yaml
+jobs:
+  nasc:
+    runs-on: self-hosted
+```
+
+The machine needs bash, git and Java (Ubuntu is easiest, because `actions/setup-python` downloads Python
+for it). Every run then measures on the same hardware, which lowers measurement noise; keep the machine
+otherwise idle while benchmarks run.
+
+**Other CI systems (GitLab CI, Jenkins, ...) or a local shell.** Call the command line directly, in a full
+clone of your project (the base commit gets its own `git worktree`):
+
+```bash
+git clone --depth 1 --branch v1 https://github.com/znhd0x7/nasc-ci.git /tmp/nasc-ci
+python3 -m pip install numpy
+PYTHONPATH=/tmp/nasc-ci python3 -m nasc_ci.action run \
+  --mode compare --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" \
+  --build-command "./gradlew --no-daemon jmhJar" \
+  --jmh-command "java -jar build/libs/*-jmh.jar" \
+  --set detector=bootstrap \
+  --work .nasc-work --summary nasc-summary.md
+```
+
+Put these lines in a GitLab CI `script:` or a Jenkins `sh` step (in GitLab, `HEAD_SHA=$CI_COMMIT_SHA`
+and `BASE_SHA=$CI_MERGE_REQUEST_DIFF_BASE_SHA`). The command exits with a non-zero code when a slowdown is
+confirmed (`--fail-on-confirmed true`, the default), which fails the CI job; the table is written to
+`nasc-summary.md` and the full JSON report to the `--work` folder. For history mode use `--mode history`
+with `--history nasc_history.json`, and keep that file between runs with your CI's cache or artifacts.
 
 ## Citation
 
